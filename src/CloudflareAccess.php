@@ -10,6 +10,7 @@ use Filament\Models\Contracts\FilamentUser;
 use Illuminate\Auth\EloquentUserProvider;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -204,11 +205,14 @@ final class CloudflareAccess
     }
 
     /**
-     * The one account with this email, in any case, that may use the app. Accounts the app refuses
-     * don't count, so a case variant of the admin's email registered by someone else (where the
-     * database's unique index is case-sensitive) can't lock the admin out. Two allowed accounts
-     * with the same email refuse both, and so do more than MAX_EMAIL_MATCHES matches, which keeps
-     * the work per request bounded.
+     * The one account with this email that may use the app. Accounts the app refuses don't count.
+     *
+     * An exact match is tried first: where the unique index is case-sensitive (SQLite, PostgreSQL),
+     * nobody else can register the exact email the identity provider sends, so case variants
+     * registered by others can't crowd out an admin whose stored email matches it. Only when no
+     * exact match is allowed are other cases tried, up to MAX_EMAIL_MATCHES of them, which keeps the
+     * work per request bounded. Within either step, two allowed accounts refuse both; an allowed
+     * exact match wins over allowed accounts in other cases.
      */
     private function findAuthorizedUser(string $email, Request $request): ?Authenticatable
     {
@@ -222,24 +226,48 @@ final class CloudflareAccess
 
         /** @var Model $model */
         $model = $provider->createModel();
-        // Case-insensitive, as identity providers don't always keep the case the account was created with.
-        $candidates = $model->newQuery()
-            ->whereRaw('lower(email) = ?', [mb_strtolower($email)])
-            ->limit(self::MAX_EMAIL_MATCHES + 1)
-            ->get();
 
+        $exact = $this->onlyAuthorized(
+            $model->newQuery()->where('email', $email),
+            $request,
+            'Cloudflare Access refused an email that too many accounts share exactly (is the email column\'s comparison case-insensitive and not unique?): register CloudflareAccess::findUserUsing().',
+        );
+        if ($exact !== false) {
+            return $exact;
+        }
+
+        // Case-insensitive, as identity providers don't always keep the case the account was created with.
+        // The exact matches were refused above, so they aren't asked about again.
+        $anyCase = $this->onlyAuthorized(
+            $model->newQuery()->whereRaw('lower(email) = ?', [mb_strtolower($email)])->where('email', '!=', $email),
+            $request,
+            'Cloudflare Access refused an email that too many accounts share in other cases: make the admin\'s email match the Access identity exactly, or register CloudflareAccess::findUserUsing().',
+        );
+
+        return $anyCase === false ? null : $anyCase;
+    }
+
+    /**
+     * The one allowed account the query finds; null when that's ambiguous (refuse); false when it
+     * finds no allowed account (look further).
+     *
+     * @param  Builder<Model>  $query
+     */
+    private function onlyAuthorized(Builder $query, Request $request, string $tooManyWarning): Authenticatable|false|null
+    {
+        $candidates = $query->limit(self::MAX_EMAIL_MATCHES + 1)->get();
         if ($candidates->count() > self::MAX_EMAIL_MATCHES) {
-            Log::warning('Cloudflare Access refused an email that too many accounts share in different cases: register CloudflareAccess::findUserUsing() to look up admins only.');
+            Log::warning($tooManyWarning);
 
             return null;
         }
 
-        $found = null;
+        $found = false;
         foreach ($candidates as $candidate) {
             if (! $candidate instanceof Authenticatable || ! $this->authorize($candidate, $request)) {
                 continue;
             }
-            if ($found !== null) {
+            if ($found !== false) {
                 Log::warning('Cloudflare Access refused an email that more than one allowed account shares.');
 
                 return null;

@@ -9,7 +9,8 @@ On every request to the protected host it:
 - checks the `Cf-Access-Jwt-Assertion` token (RS256) against the team's published certificates,
   plus the issuer, the application audience and the expiry, using PHP's OpenSSL (no JWT library);
 - never trusts the plain `Cf-Access-Authenticated-User-Email` header or the `CF_Authorization` cookie;
-- signs in the one existing user with that email (any case) whom the app allows, and never creates accounts;
+- signs in the one existing user with that email whom the app allows (the exact email first, then any case),
+  and never creates accounts;
 - replaces a session that belongs to someone else with the Access user's own (impersonation by the
   Access user can be allowed, see config);
 - turns the app's sign-out into Cloudflare's `/cdn-cgi/access/logout`, ending the Access session too;
@@ -115,11 +116,15 @@ can't be driven from the public host.
 
 ### 2. Look up admins only
 
-On apps with public registration where the unique index is case-sensitive (such as SQLite), anyone
-can sign up with the admin's email in another case. The default lookup matches `lower(email)`,
-ignores accounts the app refuses, and refuses when two allowed accounts match, so one such sign-up
-doesn't lock the admin out. But it refuses when more than ten accounts match, and it asks
-`authorizeUsing()` about each one. On such apps, look up admins only:
+On apps with public registration where the unique index is case-sensitive (SQLite, PostgreSQL),
+anyone can sign up with the admin's email in another case. The default lookup tries the exact email
+first, so as long as the admin's stored email is exactly the Access identity's, no number of case
+variants can lock them out (where email comparisons are case-sensitive; on MySQL's default
+case-insensitive collations a unique index on email stops case variants being registered at all). Only when no exact match is allowed does it try other cases, ignoring
+accounts the app refuses, and refusing when two allowed accounts match or more than ten match at all.
+Either way it asks `authorizeUsing()` about the accounts it reads, so keep that free of side effects.
+
+For a lookup that never reads the public accounts, scope it to admins:
 
 ```php
 use App\Models\User;
@@ -223,7 +228,7 @@ certificate endpoint and sign tokens with a test key: copy them. At least test t
    that carry no email.
 4. Set `CLOUDFLARE_ACCESS_TEAM_DOMAIN`, `CLOUDFLARE_ACCESS_AUDIENCE`, `CLOUDFLARE_ACCESS_HOST`,
    `CLOUDFLARE_ACCESS_TUNNEL_MARKER` and `ADMIN_DOMAIN`.
-5. Make sure the admin user's email is exactly the Access identity's.
+5. Make sure the admin user's email is exactly the Access identity's, case included.
 6. Deploy, then check that admin paths 404 on the public host and that the admin host redirects to
    the Access login.
 

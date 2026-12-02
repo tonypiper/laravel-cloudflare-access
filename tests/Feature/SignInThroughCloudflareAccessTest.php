@@ -127,16 +127,58 @@ it('ignores accounts the app refuses that share the email in another case', func
     $this->assertAuthenticatedAs($admin);
 })->with(['a case variant' => 'ADMIN@example.test', 'the exact Access email' => 'admin@example.test']);
 
-it('refuses an email that too many accounts share in different cases', function (): void {
-    User::query()->create(['email' => 'admin@example.test', 'is_admin' => true]);
-    foreach (['ADMIN', 'Admin', 'aDmin', 'adMin', 'admIn', 'admiN', 'ADmin', 'AdMin', 'AdmIn', 'AdmiN'] as $local) {
+it('signs in the admin whose email matches exactly, however many case variants others register', function (): void {
+    $admin = User::query()->create(['email' => 'admin@example.test', 'is_admin' => true]);
+    foreach (caseVariants('admin', 12) as $local) {
         User::query()->create(['email' => $local.'@example.test']);
     }
 
     $this->withHeader('Cf-Access-Jwt-Assertion', accessTestToken())
         ->get('https://admin.example.test/admin')
+        ->assertOk();
+
+    $this->assertAuthenticatedAs($admin);
+});
+
+it('refuses an email that too many accounts share in other cases when none matches exactly', function (): void {
+    User::query()->create(['email' => 'ADMIN@example.test', 'is_admin' => true]);
+    foreach (caseVariants('admin', 11) as $local) {
+        User::query()->create(['email' => $local.'@example.test']);
+    }
+
+    $this->withHeader('Cf-Access-Jwt-Assertion', accessTestToken(['email' => 'aDMIN@example.test']))
+        ->get('https://admin.example.test/admin')
         ->assertForbidden();
 });
+
+it('falls back to other cases when the exact match is someone the app refuses', function (): void {
+    $admin = User::query()->create(['email' => 'Admin@example.test', 'is_admin' => true]);
+    User::query()->create(['email' => 'admin@example.test']);
+
+    $this->withHeader('Cf-Access-Jwt-Assertion', accessTestToken())
+        ->get('https://admin.example.test/admin')
+        ->assertOk();
+
+    $this->assertAuthenticatedAs($admin);
+});
+
+/**
+ * @return list<string>
+ */
+function caseVariants(string $word, int $count): array
+{
+    throw_if($count >= 2 ** strlen($word), InvalidArgumentException::class, 'Not that many case variants.');
+    $variants = [];
+    for ($mask = 1; count($variants) < $count; $mask++) {
+        $variant = '';
+        foreach (str_split($word) as $i => $letter) {
+            $variant .= ($mask >> $i) & 1 ? strtoupper($letter) : $letter;
+        }
+        $variants[] = $variant;
+    }
+
+    return $variants;
+}
 
 it('refuses everyone when the app has not said who may sign in', function (): void {
     CloudflareAccess::authorizeUsing(null);
