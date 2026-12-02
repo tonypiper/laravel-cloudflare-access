@@ -115,10 +115,11 @@ can't be driven from the public host.
 
 ### 2. Look up admins only
 
-The default lookup matches `lower(email)`, ignores accounts the app refuses, and refuses when two
-allowed accounts match. That covers apps with public registration where the unique index is
-case-sensitive (such as SQLite), where anyone can sign up with the admin's email in another case. On
-such apps, scope the lookup to admins anyway, so it never reads the public accounts:
+On apps with public registration where the unique index is case-sensitive (such as SQLite), anyone
+can sign up with the admin's email in another case. The default lookup matches `lower(email)`,
+ignores accounts the app refuses, and refuses when two allowed accounts match, so one such sign-up
+doesn't lock the admin out. But it refuses when more than ten accounts match, and it asks
+`authorizeUsing()` about each one. On such apps, look up admins only:
 
 ```php
 use App\Models\User;
@@ -165,6 +166,7 @@ server {
 
     location = /index.php {
         include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
         fastcgi_param HTTPS on;
         fastcgi_param CLOUDFLARE_ACCESS_VERIFIED 1;
         fastcgi_pass unix:/var/run/php/php<VERSION>-fpm.sock;

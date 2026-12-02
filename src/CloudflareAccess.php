@@ -28,6 +28,9 @@ final class CloudflareAccess
 {
     private const int MAX_TOKEN_LENGTH = 16384;
 
+    /** Accounts sharing one email (in any case) beyond which the default lookup refuses. */
+    private const int MAX_EMAIL_MATCHES = 10;
+
     /** @var (Closure(string): ?Authenticatable)|null */
     private static ?Closure $findUserUsing = null;
 
@@ -48,7 +51,8 @@ final class CloudflareAccess
 
     /**
      * Decide whether the Access user may use the app. By default: a Filament user who can access the
-     * current (or default) panel; anyone else is refused.
+     * current (or default) panel; anyone else is refused. With the default lookup, it is also asked
+     * about other accounts that share the email in another case, so keep it free of side effects.
      *
      * @param  (Closure(Authenticatable, Request): bool)|null  $callback
      */
@@ -203,7 +207,8 @@ final class CloudflareAccess
      * The one account with this email, in any case, that may use the app. Accounts the app refuses
      * don't count, so a case variant of the admin's email registered by someone else (where the
      * database's unique index is case-sensitive) can't lock the admin out. Two allowed accounts
-     * with the same email refuse both.
+     * with the same email refuse both, and so do more than MAX_EMAIL_MATCHES matches, which keeps
+     * the work per request bounded.
      */
     private function findAuthorizedUser(string $email, Request $request): ?Authenticatable
     {
@@ -220,7 +225,14 @@ final class CloudflareAccess
         // Case-insensitive, as identity providers don't always keep the case the account was created with.
         $candidates = $model->newQuery()
             ->whereRaw('lower(email) = ?', [mb_strtolower($email)])
-            ->cursor();
+            ->limit(self::MAX_EMAIL_MATCHES + 1)
+            ->get();
+
+        if ($candidates->count() > self::MAX_EMAIL_MATCHES) {
+            Log::warning('Cloudflare Access refused an email that too many accounts share in different cases: register CloudflareAccess::findUserUsing() to look up admins only.');
+
+            return null;
+        }
 
         $found = null;
         foreach ($candidates as $candidate) {
