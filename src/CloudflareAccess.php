@@ -36,7 +36,8 @@ final class CloudflareAccess
 
     /**
      * Find the account for a verified Access email. By default: the one user of the guard's Eloquent
-     * model with that email, or nobody when there are none or several. Accounts are never created.
+     * model with that email (any case) who may use the app, or nobody when there are none or several.
+     * Accounts are never created.
      *
      * @param  (Closure(string): ?Authenticatable)|null  $callback
      */
@@ -110,15 +111,13 @@ final class CloudflareAccess
      */
     public function user(string $email, Request $request): ?Authenticatable
     {
-        $user = self::$findUserUsing instanceof Closure
-            ? (self::$findUserUsing)($email)
-            : $this->findUser($email);
+        if (self::$findUserUsing instanceof Closure) {
+            $user = (self::$findUserUsing)($email);
 
-        if ($user === null) {
-            return null;
+            return $user !== null && $this->authorize($user, $request) ? $user : null;
         }
 
-        return $this->authorize($user, $request) ? $user : null;
+        return $this->findAuthorizedUser($email, $request);
     }
 
     /**
@@ -200,7 +199,13 @@ final class CloudflareAccess
         return null;
     }
 
-    private function findUser(string $email): ?Authenticatable
+    /**
+     * The one account with this email, in any case, that may use the app. Accounts the app refuses
+     * don't count, so a case variant of the admin's email registered by someone else (where the
+     * database's unique index is case-sensitive) can't lock the admin out. Two allowed accounts
+     * with the same email refuse both.
+     */
+    private function findAuthorizedUser(string $email, Request $request): ?Authenticatable
     {
         $guard = self::authGuard();
         $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
@@ -213,14 +218,24 @@ final class CloudflareAccess
         /** @var Model $model */
         $model = $provider->createModel();
         // Case-insensitive, as identity providers don't always keep the case the account was created with.
-        $users = $model->newQuery()
+        $candidates = $model->newQuery()
             ->whereRaw('lower(email) = ?', [mb_strtolower($email)])
-            ->limit(2)
-            ->get();
+            ->cursor();
 
-        $user = $users->count() === 1 ? $users->first() : null;
+        $found = null;
+        foreach ($candidates as $candidate) {
+            if (! $candidate instanceof Authenticatable || ! $this->authorize($candidate, $request)) {
+                continue;
+            }
+            if ($found !== null) {
+                Log::warning('Cloudflare Access refused an email that more than one allowed account shares.');
 
-        return $user instanceof Authenticatable ? $user : null;
+                return null;
+            }
+            $found = $candidate;
+        }
+
+        return $found;
     }
 
     private function authorize(Authenticatable $user, Request $request): bool

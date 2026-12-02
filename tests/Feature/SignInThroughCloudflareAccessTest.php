@@ -116,6 +116,17 @@ it('refuses an email shared by more than one account', function (): void {
         ->assertForbidden();
 });
 
+it('ignores accounts the app refuses that share the email in another case', function (string $variant): void {
+    $admin = User::query()->create(['email' => 'Admin@Example.test', 'is_admin' => true]);
+    User::query()->create(['email' => $variant]);
+
+    $this->withHeader('Cf-Access-Jwt-Assertion', accessTestToken(['email' => 'admin@example.test']))
+        ->get('https://admin.example.test/admin')
+        ->assertOk();
+
+    $this->assertAuthenticatedAs($admin);
+})->with(['a case variant' => 'ADMIN@example.test', 'the exact Access email' => 'admin@example.test']);
+
 it('refuses everyone when the app has not said who may sign in', function (): void {
     CloudflareAccess::authorizeUsing(null);
     User::query()->create(['email' => 'admin@example.test', 'is_admin' => true]);
