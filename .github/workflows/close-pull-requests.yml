@@ -1,0 +1,22 @@
+name: close pull requests
+
+# This package is published as is and doesn't take contributions. Runs on the base repository's
+# code only (pull_request_target) and never checks out the pull request.
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  close:
+    if: github.event.pull_request.user.login != 'tonypiper'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close with a note
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh pr close "$PR_URL" --comment "Thanks for the pull request. This package is published as is for the author's own apps and doesn't accept contributions, so I'm closing it. You're welcome to fork it under the MIT licence."

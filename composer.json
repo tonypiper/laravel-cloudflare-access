@@ -2,7 +2,7 @@
     "name": "tonypiper/laravel-cloudflare-access",
     "description": "Sign admins into a Laravel or Filament app from their Cloudflare Access token, with no second login.",
     "type": "library",
-    "license": "proprietary",
+    "license": "MIT",
     "keywords": ["laravel", "filament", "cloudflare", "cloudflare-access", "zero-trust"],
     "require": {
         "php": "^8.3",

@@ -1,7 +1,8 @@
 # Laravel Cloudflare Access
 
 Signs admins into a Laravel or Filament app from their Cloudflare Access token, so Access is the
-only login. Private package for Tony's admin interfaces.
+only login. Published as is, under the MIT licence, for the author's own apps. There's no support, and
+issues and pull requests aren't accepted: fork it if you need changes.
 
 On every request to the protected host it:
 
@@ -28,7 +29,6 @@ own login works.
 composer require tonypiper/laravel-cloudflare-access
 ```
 
-The host (Laravel Cloud, Forge) needs a GitHub token in Composer's auth to fetch the private repo.
 
 ## Configure
 
