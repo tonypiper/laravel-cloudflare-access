@@ -28,6 +28,9 @@ final class CloudflareAccess
 {
     private const int MAX_TOKEN_LENGTH = 16384;
 
+    /** Accounts sharing one email (in any case) beyond which the default lookup refuses. */
+    private const int MAX_EMAIL_MATCHES = 10;
+
     /** @var (Closure(string): ?Authenticatable)|null */
     private static ?Closure $findUserUsing = null;
 
@@ -36,7 +39,8 @@ final class CloudflareAccess
 
     /**
      * Find the account for a verified Access email. By default: the one user of the guard's Eloquent
-     * model with that email, or nobody when there are none or several. Accounts are never created.
+     * model with that email (any case) who may use the app, or nobody when there are none or several.
+     * Accounts are never created.
      *
      * @param  (Closure(string): ?Authenticatable)|null  $callback
      */
@@ -47,7 +51,8 @@ final class CloudflareAccess
 
     /**
      * Decide whether the Access user may use the app. By default: a Filament user who can access the
-     * current (or default) panel; anyone else is refused.
+     * current (or default) panel; anyone else is refused. With the default lookup, it is also asked
+     * about other accounts that share the email in another case, so keep it free of side effects.
      *
      * @param  (Closure(Authenticatable, Request): bool)|null  $callback
      */
@@ -110,15 +115,13 @@ final class CloudflareAccess
      */
     public function user(string $email, Request $request): ?Authenticatable
     {
-        $user = self::$findUserUsing instanceof Closure
-            ? (self::$findUserUsing)($email)
-            : $this->findUser($email);
+        if (self::$findUserUsing instanceof Closure) {
+            $user = (self::$findUserUsing)($email);
 
-        if ($user === null) {
-            return null;
+            return $user !== null && $this->authorize($user, $request) ? $user : null;
         }
 
-        return $this->authorize($user, $request) ? $user : null;
+        return $this->findAuthorizedUser($email, $request);
     }
 
     /**
@@ -200,7 +203,14 @@ final class CloudflareAccess
         return null;
     }
 
-    private function findUser(string $email): ?Authenticatable
+    /**
+     * The one account with this email, in any case, that may use the app. Accounts the app refuses
+     * don't count, so a case variant of the admin's email registered by someone else (where the
+     * database's unique index is case-sensitive) can't lock the admin out. Two allowed accounts
+     * with the same email refuse both, and so do more than MAX_EMAIL_MATCHES matches, which keeps
+     * the work per request bounded.
+     */
+    private function findAuthorizedUser(string $email, Request $request): ?Authenticatable
     {
         $guard = self::authGuard();
         $provider = method_exists($guard, 'getProvider') ? $guard->getProvider() : null;
@@ -213,14 +223,31 @@ final class CloudflareAccess
         /** @var Model $model */
         $model = $provider->createModel();
         // Case-insensitive, as identity providers don't always keep the case the account was created with.
-        $users = $model->newQuery()
+        $candidates = $model->newQuery()
             ->whereRaw('lower(email) = ?', [mb_strtolower($email)])
-            ->limit(2)
+            ->limit(self::MAX_EMAIL_MATCHES + 1)
             ->get();
 
-        $user = $users->count() === 1 ? $users->first() : null;
+        if ($candidates->count() > self::MAX_EMAIL_MATCHES) {
+            Log::warning('Cloudflare Access refused an email that too many accounts share in different cases: register CloudflareAccess::findUserUsing() to look up admins only.');
 
-        return $user instanceof Authenticatable ? $user : null;
+            return null;
+        }
+
+        $found = null;
+        foreach ($candidates as $candidate) {
+            if (! $candidate instanceof Authenticatable || ! $this->authorize($candidate, $request)) {
+                continue;
+            }
+            if ($found !== null) {
+                Log::warning('Cloudflare Access refused an email that more than one allowed account shares.');
+
+                return null;
+            }
+            $found = $candidate;
+        }
+
+        return $found;
     }
 
     private function authorize(Authenticatable $user, Request $request): bool
