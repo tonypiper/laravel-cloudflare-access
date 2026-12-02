@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace TonyPiper\CloudflareAccess\Http\Middleware;
 
 use Closure;
+use Illuminate\Auth\Events\Logout;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Auth\StatefulGuard;
@@ -72,10 +74,18 @@ final readonly class SignInThroughCloudflareAccess
         if ($impersonationKey !== null && $session?->has($impersonationKey)) {
             $impersonator = $session->get($impersonationKey);
 
-            return is_scalar($impersonator) && (string) $impersonator === (string) $user->getAuthIdentifier();
+            return self::sameIdentifier($impersonator, $user->getAuthIdentifier());
         }
 
-        return $current->getAuthIdentifier() === $user->getAuthIdentifier();
+        return self::sameIdentifier($current->getAuthIdentifier(), $user->getAuthIdentifier());
+    }
+
+    /**
+     * Identifiers can come back as 5 from one lookup and "5" from another.
+     */
+    private static function sameIdentifier(mixed $first, mixed $second): bool
+    {
+        return is_scalar($first) && is_scalar($second) ? (string) $first === (string) $second : $first === $second;
     }
 
     /**
@@ -92,12 +102,32 @@ final readonly class SignInThroughCloudflareAccess
 
         $impersonationKey = $this->impersonationKey();
         if ($guard->check() || ($impersonationKey !== null && $session->has($impersonationKey))) {
-            $guard->logout();
+            $this->signOutOfThisBrowser($guard);
             $session->invalidate();
         }
 
         $guard->login($user);
         $session->regenerate();
+    }
+
+    /**
+     * Sign the session's user out of this browser only: logout() would also reset their remember-me
+     * token, signing them out everywhere. Apps listening for the Logout event still get it.
+     */
+    private function signOutOfThisBrowser(StatefulGuard $guard): void
+    {
+        if (! $guard instanceof SessionGuard) {
+            $guard->logout();
+
+            return;
+        }
+
+        $user = $guard->user();
+        $guard->logoutCurrentDevice();
+
+        if ($user !== null) {
+            event(new Logout(CloudflareAccess::guard() ?? (string) config('auth.defaults.guard'), $user));
+        }
     }
 
     private function isProtectedHost(Request $request): bool

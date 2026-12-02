@@ -3,7 +3,11 @@
 declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Events\Logout;
+use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use TonyPiper\CloudflareAccess\CloudflareAccess;
 use TonyPiper\CloudflareAccess\Tests\Fixtures\User;
@@ -156,6 +160,48 @@ it('replaces a session that belongs to someone else with the Access user', funct
         ->assertSessionMissing('other-user-data');
 
     $this->assertAuthenticatedAs($admin);
+});
+
+it('signs the other user out of this browser only', function (): void {
+    $admin = User::query()->create(['email' => 'admin@example.test', 'is_admin' => true]);
+    $other = User::query()->create(['email' => 'other@example.test', 'is_admin' => true, 'remember_token' => 'remembered']);
+    Event::fake([Logout::class]);
+
+    $this->actingAs($other)
+        ->withSession(['_token' => 'token-issued-to-other'])
+        ->withHeader('Cf-Access-Jwt-Assertion', accessTestToken())
+        ->get('https://admin.example.test/admin')
+        ->assertOk();
+
+    $this->assertAuthenticatedAs($admin);
+    expect(session()->token())->not->toBe('token-issued-to-other')
+        ->and($other->refresh()->getRememberToken())->toBe('remembered');
+    Event::assertDispatched(Logout::class, fn (Logout $event): bool => $event->user->getAuthIdentifier() === $other->id);
+});
+
+it('treats the same id as the same user whatever its type', function (): void {
+    $admin = User::query()->create(['email' => 'admin@example.test', 'is_admin' => true]);
+    CloudflareAccess::findUserUsing(fn (): GenericUser => new GenericUser(['id' => (string) $admin->id]));
+    CloudflareAccess::authorizeUsing(fn (): bool => true);
+
+    $this->actingAs($admin)
+        ->withSession(['kept' => 'yes'])
+        ->withHeader('Cf-Access-Jwt-Assertion', accessTestToken())
+        ->get('https://admin.example.test/admin')
+        ->assertOk()
+        ->assertSessionHas('kept', 'yes');
+});
+
+it('logs a warning naming the settings when Access is misconfigured', function (): void {
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $message) use (&$logged): void {
+        $logged[] = $message->message;
+    });
+    config(['cloudflare-access.team_domain' => 'example']);
+
+    $this->withHeader('Cf-Access-Jwt-Assertion', accessTestToken())->get('https://admin.example.test/admin')->assertForbidden();
+
+    expect($logged)->toContain('Cloudflare Access is on but cloudflare-access.team_domain or cloudflare-access.audience is missing or invalid (see config/cloudflare-access.php).');
 });
 
 it('lets the Access user impersonate someone when impersonation is configured', function (): void {

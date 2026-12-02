@@ -77,7 +77,7 @@ final class CloudflareAccess
         $teamDomain = self::teamDomain();
         $audience = self::audience();
         if ($teamDomain === null || $audience === null) {
-            Log::warning('Cloudflare Access is on but CLOUDFLARE_ACCESS_TEAM_DOMAIN or CLOUDFLARE_ACCESS_AUDIENCE is missing or invalid.');
+            Log::warning('Cloudflare Access is on but cloudflare-access.team_domain or cloudflare-access.audience is missing or invalid (see config/cloudflare-access.php).');
 
             return null;
         }
