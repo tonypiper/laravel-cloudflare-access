@@ -1,0 +1,14 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+    - vendor/nesbot/carbon/extension.neon
+    - vendor/pestphp/pest-plugin-phpstan/extension.neon
+
+parameters:
+    level: 8
+    paths:
+        - src/
+        - config/
+        - tests/
+    # The package's own config file, merged into the app's config, is where env() belongs.
+    configDirectories:
+        - config/
