@@ -141,7 +141,7 @@ it('signs in the admin whose email matches exactly, however many case variants o
 });
 
 it('refuses an email that too many accounts share in other cases when none matches exactly', function (): void {
-    User::query()->create(['email' => 'Admin@example.test', 'is_admin' => true]);
+    User::query()->create(['email' => 'ADMIN@example.test', 'is_admin' => true]);
     foreach (caseVariants('admin', 11) as $local) {
         User::query()->create(['email' => $local.'@example.test']);
     }
@@ -167,6 +167,7 @@ it('falls back to other cases when the exact match is someone the app refuses', 
  */
 function caseVariants(string $word, int $count): array
 {
+    throw_if($count >= 2 ** strlen($word), InvalidArgumentException::class, 'Not that many case variants.');
     $variants = [];
     for ($mask = 1; count($variants) < $count; $mask++) {
         $variant = '';

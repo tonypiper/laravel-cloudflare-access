@@ -119,7 +119,8 @@ can't be driven from the public host.
 On apps with public registration where the unique index is case-sensitive (SQLite, PostgreSQL),
 anyone can sign up with the admin's email in another case. The default lookup tries the exact email
 first, so as long as the admin's stored email is exactly the Access identity's, no number of case
-variants can lock them out. Only when no exact match is allowed does it try other cases, ignoring
+variants can lock them out (where email comparisons are case-sensitive; on MySQL's default
+case-insensitive collations a unique index on email stops case variants being registered at all). Only when no exact match is allowed does it try other cases, ignoring
 accounts the app refuses, and refusing when two allowed accounts match or more than ten match at all.
 Either way it asks `authorizeUsing()` about the accounts it reads, so keep that free of side effects.
 
